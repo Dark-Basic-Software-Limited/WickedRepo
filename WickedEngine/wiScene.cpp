@@ -2978,6 +2978,12 @@ OPTICK_EVENT();
 				if (animation.IsPlaying())
 				{
 					animation.timer += dt * animation.speed;
+					// stop a one-shot at its end, or the next frame samples the next clip's first pose
+					if (!animation.IsLooped())
+					{
+						if (animation.speed > 0 && animation.timer > animation.end) animation.timer = animation.end;
+						else if (animation.speed < 0 && animation.timer < animation.start) animation.timer = animation.start;
+					}
 				}
 
 #ifdef GGREDUCED
