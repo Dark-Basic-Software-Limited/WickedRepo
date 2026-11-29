@@ -2490,6 +2490,38 @@ namespace wiScene
 			prev_transform.world_prev = transform.world;
 		});
 	}
+	// a key pair that moves a bone in one big step (a magazine hidden between two keys) is sampled as a step, not blended
+	static float gg_anim_keystep(const float* data, int stride, int a, int b)
+	{
+		const float* pa = data + a * stride;
+		const float* pb = data + b * stride;
+		if (stride == 4)
+		{
+			float d = std::abs(pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2] + pa[3] * pb[3]);
+			if (d > 1.0f) d = 1.0f;
+			return 2.0f * std::acos(d) * 57.29578f;
+		}
+		const float x = pb[0] - pa[0], y = pb[1] - pa[1], z = pb[2] - pa[2];
+		return std::sqrt(x * x + y * y + z * z);
+	}
+	static bool gg_anim_keysnap_pair(const AnimationDataComponent& data, AnimationComponent::AnimationChannel::Path path, int keyLeft, int keyRight)
+	{
+		if (keyRight != keyLeft + 1) return false;
+		int stride = 3;
+		float floor = 10.0f;
+		if (path == AnimationComponent::AnimationChannel::Path::ROTATION) { stride = 4; floor = 90.0f; }
+		else if (path == AnimationComponent::AnimationChannel::Path::SCALE) floor = 0.5f;
+		else if (path != AnimationComponent::AnimationChannel::Path::TRANSLATION) return false;
+		const int keys = (int)data.keyframe_times.size();
+		if (keyLeft < 1 || keyRight + 1 >= keys || data.keyframe_data.size() < (size_t)keys * stride) return false;
+		const float* p = data.keyframe_data.data();
+		const float step = gg_anim_keystep(p, stride, keyLeft, keyRight);
+		if (step < floor) return false;
+		const float before = gg_anim_keystep(p, stride, keyLeft - 1, keyLeft);
+		const float after = gg_anim_keystep(p, stride, keyRight, keyRight + 1);
+		return step >= 4.0f * (before < after ? before : after);
+	}
+
 	void Scene::RunAnimationUpdateSystem(wiJobSystem::context& ctx)
 	{
 #ifdef GGREDUCED
@@ -2676,7 +2708,11 @@ OPTICK_EVENT();
 							transform = *target_transform;
 						}
 
-						switch (sampler.mode)
+						AnimationComponent::AnimationSampler::Mode mode = sampler.mode;
+						if (mode == AnimationComponent::AnimationSampler::Mode::LINEAR && keyRight == keyLeft + 1 && animation.timer > left &&
+							animation.timer < animationdata->keyframe_times[keyRight] && gg_anim_keysnap_pair(*animationdata, channel.path, keyLeft, keyRight))
+							mode = AnimationComponent::AnimationSampler::Mode::STEP;
+						switch (mode)
 						{
 						default:
 						case AnimationComponent::AnimationSampler::Mode::STEP:
